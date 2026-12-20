@@ -89,7 +89,7 @@ Super is typically the Windows key.
 
 | Shortcut | Action |
 |---|---|
-| Super + Enter | Terminal |
+| Super + T | Terminal |
 | Super + D | Application launcher |
 | Super + E | File manager |
 | Super + B | Firefox |
