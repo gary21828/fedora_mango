@@ -225,7 +225,7 @@ animations=1
 layer_animations=0
 tap_to_click=1
 tag_num=9
-bind=SUPER,Return,spawn,kitty
+bind=SUPER,t,spawn,kitty
 bind=SUPER,d,spawn,noctalia msg panel-toggle launcher
 bind=SUPER,e,spawn,thunar
 bind=SUPER,b,spawn,firefox
@@ -272,7 +272,7 @@ CONF
 } >> "$stage/mango/config.conf"
 cat > "$stage/mango/keys.txt" <<'KEYS'
 MangoWM  |  Super is the Windows key
-Super + Enter / D / E / B     Terminal / apps / files / Firefox
+Super + T / D / E / B     Terminal / apps / files / Firefox
 Super + arrows / Shift+arrows Focus / move window
 Super + 1-9 / Shift+1-9       View workspace / move window there
 Super + Tab / O               Cycle layouts / overview
