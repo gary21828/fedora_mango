@@ -1,6 +1,6 @@
 # Fedora Mango
 
-A single-script installer for a complete, lightweight MangoWM Wayland desktop on Fedora 45 Minimal.
+A single-script installer for a complete, lightweight MangoWM Wayland desktop with Noctalia Shell on Fedora 45 Minimal.
 
 ## Requirements
 
@@ -9,30 +9,29 @@ A single-script installer for a complete, lightweight MangoWM Wayland desktop on
 - A working internet connection and Fedora package repositories.
 - A Wayland-compatible graphics setup.
 
-> **Testing status:** Bash syntax, generated configuration syntax and simulated desktop configuration restoration have been checked. A live Fedora 45 installation, privileged login-manager rollback and graphical login have not yet been verified. Test in a virtual machine first.
+> **Testing status:** Bash syntax, generated configuration syntax, package selection and simulated repository setup and desktop configuration restoration have been checked. A live Fedora 45 installation, privileged login-manager rollback and graphical login have not yet been verified. Test in a virtual machine first.
 
 ## Desktop components
 
 | Component | Software |
 |---|---|
 | Compositor | MangoWM |
-| Bar | Waybar |
-| Launcher | Fuzzel |
+| Desktop shell | Noctalia (bar, launcher, control center, wallpaper, notifications, clipboard, screenshots, idle and lock screen) |
 | Terminal | Kitty |
 | File manager | Thunar |
-| Notifications | SwayNotificationCenter |
-| Wallpaper | swaybg |
-| Audio | PipeWire, WirePlumber, Pavucontrol |
-| Network and Bluetooth | NetworkManager, Blueman |
-| Security | SELinux, LXQt Polkit agent, swaylock, swayidle |
-| Screenshots | Grim, Slurp |
-| Clipboard | wl-clipboard; optional Cliphist history |
+| Audio | PipeWire, WirePlumber, Noctalia audio controls |
+| Network and Bluetooth | NetworkManager, BlueZ, Noctalia controls |
+| Security | SELinux, Noctalia Polkit agent and lock screen |
+| Screenshots | Noctalia region and full-desktop capture |
+| Clipboard | Noctalia; history opt-in with `--clipboard` |
+| Fonts | Google Noto Sans CJK (Chinese, Japanese, Korean), Noto Sans, Noto Color Emoji |
+| Repositories | Fedora and RPM Fusion Free/Nonfree; no COPR added |
 | Integration | XWayland, XDG portals, GVFS |
-| Theme | Catppuccin Mocha-inspired configuration |
+| Theme | Dark Noctalia shell; Catppuccin Mocha-inspired MangoWM and Kitty colors |
 
 ## Quick start
 
-Clone the repository and preview package availability:
+Clone the repository and preview package availability. The check refreshes metadata from currently enabled repositories without installing release RPMs or enabling repositories:
 
 ```sh
 git clone https://github.com/gary21828/fedora_mango.git
@@ -47,7 +46,7 @@ Install the desktop as your normal user:
 ./mango_install.sh
 ```
 
-Select the login manager when prompted. Press Enter for greetd + tuigreet. After a successful installation, reboot when ready:
+Approve RPM Fusion setup and select the login manager when prompted. Press Enter for greetd + tuigreet. After a successful installation, reboot when ready:
 
 ```sh
 sudo reboot
@@ -66,13 +65,13 @@ The installer preserves an existing configured login manager. It does not stop a
 
 ## Additional options
 
-The default installation focuses on a complete minimal desktop with Firefox, a file manager, networking, Bluetooth audio, notifications, screen locking and desktop integration. Office, disk utility, calculator and PDF reader packages are not installed by this script. Optional applications and Flatpak are available with `--extras`; clipboard history requires `--clipboard`. No third-party package repositories are enabled automatically.
+The default installation focuses on a complete minimal desktop with Firefox, a file manager, networking, Bluetooth audio, notifications, screen locking and desktop integration. Office, disk utility, calculator and PDF reader packages are not installed by this script. Optional applications and Flatpak are available with `--extras`; clipboard history requires `--clipboard` for fresh configurations. Existing Noctalia GUI settings can override file defaults. The installer installs missing RPM Fusion Free/Nonfree release packages and enables their main and updates repositories. It does not add COPR repositories or install Ghostty. RPM Fusion setup does not install proprietary drivers or replace multimedia codecs automatically.
 
 | Flag | Purpose |
 |---|---|
-| `--extras` | Optional Flatpak/Flathub, Mousepad, MPV, imv, btop, Gammastep and Fastfetch |
+| `--extras` | Optional Flatpak/Flathub, Mousepad, MPV, imv, btop and Fastfetch |
 | `--clipboard` | Enable persistent clipboard history; it may store sensitive data |
-| `--check` | Refresh package metadata and preview dependencies |
+| `--check` | Refresh metadata and preview packages without modifying repository settings |
 | `--yes` | Accept installation confirmations |
 | `--restore` | Restore the last backed-up user desktop configuration |
 | `--restore-login` | Restore backed-up login manager settings and boot target |
@@ -104,19 +103,22 @@ Super is typically the Windows key.
 | Super + F | Fullscreen |
 | Super + Space | Toggle floating |
 | Super + N | Notifications |
+| Super + S | Noctalia control center |
+| Super + comma | Noctalia settings |
+| Super + W | Wallpaper picker |
 | Super + L | Lock screen |
 | Super + Shift + R | Reload configuration |
 | Super + Shift + Q | Exit session |
-| Print | Copy selected region |
-| Super + Print | Save screenshot |
+| Print | Save selected region |
+| Super + Print | Save all monitors |
 | Super + V | Clipboard history, if enabled |
 | Super + F1 | Shortcut reference |
 
 ## Configuration
 
-User settings are generated under `~/.config/` for MangoWM, Waybar, Fuzzel, Kitty, swaylock and XDG desktop portals. Existing managed files are backed up.
+User settings are generated under `~/.config/` for MangoWM, Noctalia (v5 TOML), Kitty and XDG desktop portals. Existing managed files are backed up. Noctalia's GUI-managed settings in `~/.local/state/noctalia/settings.toml` take precedence; check Security and Clipboard if migrating an existing Noctalia profile.
 
-To change the wallpaper, place an image at `~/Pictures/Wallpapers/wallpaper.jpg` and restart the session. Screenshots are saved in `~/Pictures/Screenshots/`.
+Use Super + W to choose a wallpaper. Both screenshot shortcuts save to `~/Pictures/Screenshots/`. Noctalia replaces the previous shell utilities and their startup commands. Existing RPMs are deliberately not uninstalled, so other sessions and recovery configurations remain usable. Log out and back in after upgrading.
 
 ## Recovery and troubleshooting
 
@@ -135,7 +137,7 @@ If graphical login fails, switch to a text console (Ctrl + Alt + F3), log in, an
 sudo reboot
 ```
 
-These recovery commands do not uninstall RPM packages. To diagnose session problems, check:
+These recovery commands do not uninstall RPM packages or disable RPM Fusion. To diagnose session problems, check:
 
 ```sh
 journalctl -b -p warning
@@ -144,13 +146,14 @@ wpctl status
 sudo ausearch -m AVC -ts boot
 ```
 
-Keep SELinux enabled. Test screen locking and unlocking after the first login.
+Keep SELinux enabled. Test Noctalia screen locking, password unlocking, Polkit prompts and suspend/resume after the first login. For shell issues, inspect `~/.cache/noctalia/noctalia.log`.
 
 ## Upstream documentation
 
 - [MangoWM](https://mangowm.github.io/)
 - [Fedora Linux](https://fedoraproject.org/)
-- [Waybar](https://github.com/Alexays/Waybar)
+- [Noctalia Shell](https://docs.noctalia.dev/noctalia/)
+- [RPM Fusion](https://rpmfusion.org/Configuration)
 - [Tuigreet](https://github.com/tuigreet/tuigreet)
 - [Ly](https://github.com/fairyglade/ly)
 
