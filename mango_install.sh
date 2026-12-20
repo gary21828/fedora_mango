@@ -10,7 +10,7 @@ bash mango_install.sh [--dm=sddm|ly|tuigreet|tty] [--tty] [--clipboard] [--extra
   --dm=NAME    Select login manager without a menu (default: interactive)
   --tty        Alias for --dm=tty; leave boot target unchanged
   --clipboard  Store clipboard history on disk (may include secrets)
-  --extras     Include LibreOffice, Flatpak and additional utilities
+  --extras     Include Flatpak and optional media, diagnostics and utility apps
   --check      Refresh DNF metadata and preview packages only
   --restore    Undo the most recent configuration deployment, keeping edits
   --yes        Accept installation confirmation (not recovery)
@@ -129,16 +129,16 @@ fi
 echo "Login manager choice: $dm"
 core=(mango waybar kitty fuzzel thunar firefox swaybg swaylock swayidle SwayNotificationCenter
  grim slurp wl-clipboard xdg-desktop-portal xdg-desktop-portal-wlr xdg-desktop-portal-gtk
- pipewire pipewire-pulseaudio pipewire-alsa wireplumber pavucontrol
+ pipewire pipewire-libs pipewire-pulseaudio pipewire-alsa wireplumber pavucontrol
  NetworkManager NetworkManager-wifi network-manager-applet nm-connection-editor
  bluez blueman polkit lxqt-policykit gvfs udisks2 xdg-user-dirs xdg-utils
  xorg-x11-server-Xwayland mesa-dri-drivers brightnessctl playerctl qt6-qtwayland python3)
-optional=(mango-contrib cliphist gnome-keyring gnome-keyring-pam dbus-tools
- mesa-vulkan-drivers alsa-utils pipewire-utils pipewire-plugin-bluez upower
+optional=(mango-contrib gnome-keyring gnome-keyring-pam dbus-tools
+ mesa-vulkan-drivers alsa-utils pipewire-utils upower
  thunar-volman tumbler gvfs-mtp gvfs-gphoto2 gvfs-smb file-roller
- wlr-randr gammastep nwg-look papirus-icon-theme adw-gtk3-theme
- google-noto-sans-fonts google-noto-emoji-color-fonts jetbrains-mono-fonts
- dejavu-sans-mono-fonts mousepad mpv imv btop nano git unzip zip bash-completion libnotify)
+ wlr-randr papirus-icon-theme adw-gtk3-theme
+ google-noto-sans-fonts google-noto-color-emoji-fonts jetbrains-mono-fonts
+ dejavu-sans-mono-fonts nano git unzip zip bash-completion libnotify)
 case "$dm" in
  sddm) core+=(sddm); optional+=(sddm-wayland-generic sddm-themes);;
  ly) core+=(ly ly-selinux);;
@@ -146,7 +146,7 @@ case "$dm" in
 esac
 if [[ $dm =~ ^(sddm|ly|tuigreet)$ ]]; then core+=(policycoreutils); fi
 if (( history_enabled )); then core+=(cliphist); fi
-if (( extras )); then optional+=(libreoffice flatpak gnome-disk-utility gnome-calculator evince fastfetch); fi
+if (( extras )); then optional+=(flatpak fastfetch mousepad mpv imv btop gammastep); fi
 sudo -v
 sudo dnf --refresh makecache
 # Resolve exact names (including Thunar capitalization) before installing.
@@ -165,7 +165,7 @@ for p in "${optional[@]}"; do
  if [[ -n ${available[${p,,}]:-} ]]; then packages+=("${available[${p,,}]}"); else skipped+=("$p"); fi
 done
 echo "Packages: ${packages[*]}"
-echo "Unavailable extras: ${skipped[*]:-none}"
+echo "Unavailable optional packages (non-fatal): ${skipped[*]:-none}"
 (( ! ${#missing[@]} )) || die "Missing required packages: ${missing[*]}. Check Fedora and updates repositories (target Fedora 45)."
 if [[ $dm =~ ^(sddm|ly|tuigreet)$ ]]; then echo "$dm will be enabled for the next boot after validation."; fi
 echo "NetworkManager and Bluetooth will be enabled. Automatic locking after 5 minutes."
