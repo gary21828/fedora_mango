@@ -38,13 +38,13 @@ Clone the repository and preview package availability:
 git clone https://github.com/gary21828/fedora_mango.git
 cd fedora_mango
 chmod +x mango_install.sh
-./mango_install.sh --dm=tuigreet --extras --check
+./mango_install.sh --dm=tuigreet --check
 ```
 
 Install the desktop as your normal user:
 
 ```sh
-./mango_install.sh --extras
+./mango_install.sh
 ```
 
 Select the login manager when prompted. Press Enter for greetd + tuigreet. After a successful installation, reboot when ready:
@@ -66,9 +66,11 @@ The installer preserves an existing configured login manager. It does not stop a
 
 ## Additional options
 
+The default installation focuses on a complete minimal desktop with Firefox, a file manager, networking, Bluetooth audio, notifications, screen locking and desktop integration. Office, disk utility, calculator and PDF reader packages are not installed by this script. Optional applications and Flatpak are available with `--extras`; clipboard history requires `--clipboard`. No third-party package repositories are enabled automatically.
+
 | Flag | Purpose |
 |---|---|
-| `--extras` | Additional desktop apps and Flatpak/Flathub setup |
+| `--extras` | Optional Flatpak/Flathub, Mousepad, MPV, imv, btop, Gammastep and Fastfetch |
 | `--clipboard` | Enable persistent clipboard history; it may store sensitive data |
 | `--check` | Refresh package metadata and preview dependencies |
 | `--yes` | Accept installation confirmations |
@@ -79,7 +81,7 @@ The installer preserves an existing configured login manager. It does not stop a
 Example unattended installation:
 
 ```sh
-./mango_install.sh --dm=tuigreet --extras --yes
+./mango_install.sh --dm=tuigreet --yes
 ```
 
 ## Keyboard shortcuts
