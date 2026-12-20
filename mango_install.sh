@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Fedora 45 Minimal • MangoWM desktop. Run as the intended desktop user.
+# Fedora 45 Minimal • MangoWM + Noctalia desktop. Run as the intended desktop user.
 set -Eeuo pipefail
 umask 077
 die() { echo "Error: $*" >&2; exit 1; }
@@ -9,15 +9,16 @@ cat <<'HELP'
 bash mango_install.sh [--dm=sddm|ly|tuigreet|tty] [--tty] [--clipboard] [--extras] [--check]
   --dm=NAME    Select login manager without a menu (default: interactive)
   --tty        Alias for --dm=tty; leave boot target unchanged
-  --clipboard  Store clipboard history on disk (may include secrets)
+  --clipboard  Enable Noctalia clipboard history (may include secrets)
   --extras     Include Flatpak and optional media, diagnostics and utility apps
-  --check      Refresh DNF metadata and preview packages only
+  --check      Preview packages and repository setup; no repository changes
   --restore    Undo the most recent configuration deployment, keeping edits
   --yes        Accept installation confirmation (not recovery)
   --restore-login  Restore the previous login manager configuration from a TTY
   --help       Show this message
 Requires a local Fedora 45 RPM installation, internet and sudo.
---restore leaves RPMs, services, user directories and boot settings in place.
+Installation enables RPM Fusion Free and Nonfree; no COPR is added.
+--restore leaves RPMs, repositories, services, user directories and boot settings in place.
 --restore-login reverses login service, greetd configuration and boot target changes.
 HELP
 }
@@ -32,11 +33,13 @@ done
 (( EUID != 0 )) || die "Run as your desktop user without sudo. The script invokes sudo as needed."
 cfg=$HOME/.config
 state=$HOME/.local/state/mango-install
-files=(mango/config.conf mango/start.sh mango/keys.txt waybar/config.jsonc waybar/style.css kitty/kitty.conf fuzzel/fuzzel.ini swaylock/config xdg-desktop-portal/mango-portals.conf)
+files=(mango/config.conf mango/start.sh mango/keys.txt noctalia/90-mango-install.toml kitty/kitty.conf xdg-desktop-portal/mango-portals.conf)
+# Recover older backups without deploying obsolete configuration files.
+legacy_files=(waybar/config.jsonc waybar/style.css fuzzel/fuzzel.ini swaylock/config)
 exists() { [[ -e $1 || -L $1 ]]; }
 restore_files() {
  local f
- for f in "${files[@]}"; do
+ for f in "${files[@]}" "${legacy_files[@]}"; do
    [[ -f $backup/changed/$f ]] || continue
    mkdir -p "$backup/after/${f%/*}" "$cfg/${f%/*}"
    if exists "$cfg/$f"; then
@@ -127,12 +130,11 @@ elif [[ $dm == auto ]]; then
  else dm=tuigreet; fi
 fi
 echo "Login manager choice: $dm"
-core=(mango waybar kitty fuzzel thunar firefox swaybg swaylock swayidle SwayNotificationCenter
- grim slurp wl-clipboard xdg-desktop-portal xdg-desktop-portal-wlr xdg-desktop-portal-gtk
- pipewire pipewire-libs pipewire-pulseaudio pipewire-alsa wireplumber pavucontrol
- NetworkManager NetworkManager-wifi network-manager-applet nm-connection-editor
- bluez blueman polkit lxqt-policykit gvfs udisks2 xdg-user-dirs xdg-utils
- xorg-x11-server-Xwayland mesa-dri-drivers brightnessctl playerctl qt6-qtwayland python3)
+core=(mango noctalia kitty thunar firefox google-noto-sans-cjk-fonts
+ xdg-desktop-portal xdg-desktop-portal-wlr xdg-desktop-portal-gtk
+ pipewire pipewire-libs pipewire-pulseaudio pipewire-alsa wireplumber
+ NetworkManager NetworkManager-wifi bluez polkit gvfs udisks2 xdg-user-dirs xdg-utils
+ xorg-x11-server-Xwayland mesa-dri-drivers python3)
 optional=(mango-contrib gnome-keyring gnome-keyring-pam dbus-tools
  mesa-vulkan-drivers alsa-utils pipewire-utils upower
  thunar-volman tumbler gvfs-mtp gvfs-gphoto2 gvfs-smb file-roller
@@ -145,9 +147,25 @@ case "$dm" in
  tuigreet) core+=(greetd tuigreet greetd-selinux);;
 esac
 if [[ $dm =~ ^(sddm|ly|tuigreet)$ ]]; then core+=(policycoreutils); fi
-if (( history_enabled )); then core+=(cliphist); fi
-if (( extras )); then optional+=(flatpak fastfetch mousepad mpv imv btop gammastep); fi
+if (( extras )); then optional+=(flatpak fastfetch mousepad mpv imv btop); fi
 sudo -v
+dnf_args=()
+(( ! yes )) || dnf_args+=(-y)
+# Use official RPM Fusion release RPMs. Do not disable GPG checks.
+fusion_urls=()
+for kind in free nonfree; do
+ if ! rpm -q "rpmfusion-$kind-release" >/dev/null 2>&1; then
+  fusion_urls+=("https://mirrors.rpmfusion.org/$kind/fedora/rpmfusion-$kind-release-45.noarch.rpm")
+ fi
+done
+if (( check )); then
+ echo "RPM Fusion Free/Nonfree will be enabled at install time; --check does not alter repository settings."
+else
+ echo 'Repository setup: RPM Fusion Free and Nonfree (no COPR).'
+ (( yes )) || ask 'Proceed with repository setup?' || exit 1
+ sudo dnf install "${dnf_args[@]}" dnf5-plugins "${fusion_urls[@]}"
+ sudo dnf config-manager setopt rpmfusion-free.enabled=1 rpmfusion-free-updates.enabled=1 rpmfusion-nonfree.enabled=1 rpmfusion-nonfree-updates.enabled=1
+fi
 sudo dnf --refresh makecache
 # Resolve exact names (including Thunar capitalization) before installing.
 catalog=$({ sudo dnf -q repoquery --available --queryformat $'%{name}\n' && rpm -qa --qf $'%{NAME}\n'; } | sort -u)
@@ -168,8 +186,8 @@ echo "Packages: ${packages[*]}"
 echo "Unavailable optional packages (non-fatal): ${skipped[*]:-none}"
 (( ! ${#missing[@]} )) || die "Missing required packages: ${missing[*]}. Check Fedora and updates repositories (target Fedora 45)."
 if [[ $dm =~ ^(sddm|ly|tuigreet)$ ]]; then echo "$dm will be enabled for the next boot after validation."; fi
-echo "NetworkManager and Bluetooth will be enabled. Automatic locking after 5 minutes."
-(( ! history_enabled )) || echo "Clipboard history enabled. Clear it with cliphist wipe."
+echo "NetworkManager and Bluetooth will be enabled. Noctalia is configured to lock after 5 minutes."
+(( ! history_enabled )) || echo "Noctalia clipboard history enabled. Clear unpinned history with noctalia msg clipboard-clear."
 (( ! check )) || exit 0
 for f in "${files[@]}"; do
  if exists "$cfg/$f"; then
@@ -178,13 +196,10 @@ for f in "${files[@]}"; do
  fi
 done
 (( yes )) || ask "Install packages and deploy the listed desktop settings?" || exit 1
-dnf_args=()
-(( ! yes )) || dnf_args+=(-y)
 sudo dnf install "${dnf_args[@]}" "${packages[@]}"
-for cmd in mango waybar kitty fuzzel swaync wpctl thunar; do
+for cmd in mango noctalia kitty wpctl thunar; do
  command -v "$cmd" >/dev/null || die "Missing executable $cmd"
 done
-[[ -x /usr/libexec/lxqt-policykit-agent ]] || die "Missing LXQt Polkit agent"
 [[ -f /usr/share/wayland-sessions/mango.desktop ]] || die "Missing packaged Mango session"
 mkdir -p "$state"
 backup=$(mktemp -d "$state/run.XXXXXXXX")
@@ -195,6 +210,7 @@ echo "Staging in $backup"
 cat > "$stage/mango/config.conf" <<'CONF'
 env=XDG_CURRENT_DESKTOP,mango
 env=XDG_SESSION_TYPE,wayland
+env=TERMINAL,kitty
 exec_once=bash ~/.config/mango/start.sh
 border_px=2
 border_radius=9
@@ -206,10 +222,11 @@ gap_inner_vertical=6
 gap_outer_horizontal=10
 gap_outer_vertical=10
 animations=1
+layer_animations=0
 tap_to_click=1
 tag_num=9
 bind=SUPER,Return,spawn,kitty
-bind=SUPER,d,spawn,fuzzel
+bind=SUPER,d,spawn,noctalia msg panel-toggle launcher
 bind=SUPER,e,spawn,thunar
 bind=SUPER,b,spawn,firefox
 bind=SUPER,q,killclient
@@ -217,22 +234,25 @@ bind=SUPER,f,togglefullscreen
 bind=SUPER,space,togglefloating
 bind=SUPER,Tab,switch_layout
 bind=SUPER,o,toggleoverview
-bind=SUPER,l,spawn,swaylock -f
-bind=SUPER,n,spawn,swaync-client -t
+bind=SUPER,l,spawn,noctalia msg session lock
+bind=SUPER,n,spawn,noctalia msg panel-toggle control-center notifications
+bind=SUPER,s,spawn,noctalia msg panel-toggle control-center
+bind=SUPER,comma,spawn,noctalia msg settings-toggle
+bind=SUPER,w,spawn,noctalia msg panel-toggle wallpaper
 bind=SUPER+SHIFT,r,reload_config
 bind=SUPER+SHIFT,q,quit
 bind=SUPER,F1,spawn_shell,kitty --hold cat ~/.config/mango/keys.txt
-bind=NONE,Print,spawn_shell,area=$(slurp) && grim -g "$area" - | wl-copy --type image/png
-bind=SUPER,Print,spawn_shell,grim "$HOME/Pictures/Screenshots/$(date +%F-%H%M%S).png"
-bind=NONE,XF86AudioRaiseVolume,spawn,wpctl set-volume -l 1 @DEFAULT_AUDIO_SINK@ 5%+
-bind=NONE,XF86AudioLowerVolume,spawn,wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-
-bind=NONE,XF86AudioMute,spawn,wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle
-bind=NONE,XF86AudioMicMute,spawn,wpctl set-mute @DEFAULT_AUDIO_SOURCE@ toggle
-bind=NONE,XF86MonBrightnessUp,spawn,brightnessctl set +5%
-bind=NONE,XF86MonBrightnessDown,spawn,brightnessctl -n 1 set 5%-
-bind=NONE,XF86AudioPlay,spawn,playerctl play-pause
-bind=NONE,XF86AudioNext,spawn,playerctl next
-bind=NONE,XF86AudioPrev,spawn,playerctl previous
+bind=NONE,Print,spawn,noctalia msg screenshot-region
+bind=SUPER,Print,spawn,noctalia msg screenshot-fullscreen all
+bind=NONE,XF86AudioRaiseVolume,spawn,noctalia msg volume-up
+bind=NONE,XF86AudioLowerVolume,spawn,noctalia msg volume-down
+bind=NONE,XF86AudioMute,spawn,noctalia msg volume-mute
+bind=NONE,XF86AudioMicMute,spawn,noctalia msg mic-mute
+bind=NONE,XF86MonBrightnessUp,spawn,noctalia msg brightness-up
+bind=NONE,XF86MonBrightnessDown,spawn,noctalia msg brightness-down
+bind=NONE,XF86AudioPlay,spawn,noctalia msg media toggle
+bind=NONE,XF86AudioNext,spawn,noctalia msg media next
+bind=NONE,XF86AudioPrev,spawn,noctalia msg media previous
 mousebind=SUPER,btn_left,moveresize,curmove
 mousebind=SUPER,btn_right,moveresize,curresize
 CONF
@@ -247,7 +267,7 @@ CONF
   echo "bind=SUPER+SHIFT,$direction,move_client,${direction,,}"
  done
  if (( history_enabled )); then
-  echo 'bind=SUPER,v,spawn_shell,item=$(cliphist list | fuzzel --dmenu) && echo "$item" | cliphist decode | wl-copy'
+  echo 'bind=SUPER,v,spawn,noctalia msg panel-toggle clipboard'
  fi
 } >> "$stage/mango/config.conf"
 cat > "$stage/mango/keys.txt" <<'KEYS'
@@ -258,16 +278,17 @@ Super + 1-9 / Shift+1-9       View workspace / move window there
 Super + Tab / O               Cycle layouts / overview
 Super + Space / F / Q         Float / fullscreen / close
 Super + N / L                 Notifications / lock
+Super + S / comma / W         Control center / settings / wallpaper
 Super + Shift + R / Q         Reload configuration / exit session
-Print / Super + Print         Copy region / save screen in ~/Pictures/Screenshots
+Print / Super + Print         Save region / save all screens in ~/Pictures/Screenshots
 Super + F1                    Show this help
-Wallpaper                     ~/Pictures/Wallpapers/wallpaper.jpg
+Wallpaper                     Select in Noctalia (Super + W)
 Check audio with wpctl status and displays with wlr-randr if installed.
 KEYS
 cat > "$stage/mango/start.sh" <<'START'
 #!/usr/bin/env bash
-export XDG_CURRENT_DESKTOP=mango XDG_SESSION_TYPE=wayland
-vars=(WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE)
+export XDG_CURRENT_DESKTOP=mango XDG_SESSION_TYPE=wayland TERMINAL=kitty
+vars=(WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE TERMINAL)
 [[ -z ${DISPLAY:-} ]] || vars+=(DISPLAY)
 if command -v dbus-update-activation-environment >/dev/null; then
  dbus-update-activation-environment --systemd "${vars[@]}"
@@ -275,56 +296,39 @@ else
  systemctl --user import-environment "${vars[@]}"
 fi
 systemctl --user start pipewire.socket pipewire-pulse.socket wireplumber.service
-wall=$HOME/Pictures/Wallpapers/wallpaper.jpg
-if [[ -r $wall ]]; then swaybg -i "$wall" -m fill &
-else swaybg -c '#1e1e2e' &
-fi
-waybar -c "$HOME/.config/waybar/config.jsonc" -s "$HOME/.config/waybar/style.css" &
-swaync &
-nm-applet --indicator &
-blueman-applet &
-/usr/libexec/lxqt-policykit-agent &
-swayidle -w timeout 300 'swaylock -f' before-sleep 'swaylock -f' &
+noctalia &
 START
 if (( history_enabled )); then
- echo 'Super + V                     Clipboard history (cliphist wipe clears it)' >> "$stage/mango/keys.txt"
- cat >> "$stage/mango/start.sh" <<'CLIP'
-wl-paste --type text --watch cliphist store &
-wl-paste --type image --watch cliphist store &
-CLIP
+ echo 'Super + V                     Noctalia clipboard history' >> "$stage/mango/keys.txt"
+ history_bool=true
+else
+ history_bool=false
 fi
-cat > "$stage/waybar/config.jsonc" <<'BAR'
-{
- "layer":"top", "position":"top", "height":34, "spacing":8,
- "modules-left":["custom/apps","mango/workspaces"],
- "modules-center":["clock"],
- "modules-right":["tray","network","pulseaudio","battery","custom/alerts","custom/lock"],
- "custom/apps":{"format":"Apps","on-click":"fuzzel"},
- "mango/workspaces":{"format":"{icon}","on-click":"activate","hide-empty":false},
- "ext/workspaces":{"format":"{name}","on-click":"activate"},
- "tray":{"spacing":8},
- "clock":{"format":"{:%a  %d %b   %H:%M}","tooltip-format":"{calendar}"},
- "network":{"format-wifi":"{essid}","format-ethernet":"LAN","format-disconnected":"Offline","max-length":16,"on-click":"nm-connection-editor"},
- "pulseaudio":{"format":"Vol {volume}%","format-muted":"Muted","on-click":"pavucontrol","on-click-right":"wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle"},
- "battery":{"format":"Bat {capacity}%","format-charging":"+ {capacity}%"},
- "custom/alerts":{"format":"Inbox","on-click":"swaync-client -t"},
- "custom/lock":{"format":"Lock","on-click":"swaylock -f"}
-}
-BAR
-if ! rpm -ql waybar | grep -E '/waybar-mango-workspaces\.5(\.|$)' >/dev/null; then
- sed -i '/modules-left/s|mango/workspaces|ext/workspaces|' "$stage/waybar/config.jsonc"
-fi
-cat > "$stage/waybar/style.css" <<'CSS'
-* { font-family: "Noto Sans", sans-serif; font-size: 13px; min-height: 0; }
-window#waybar { background: #1e1e2e; color: #cdd6f4; }
-#custom-apps, #custom-lock, #custom-alerts, #network, #battery, #pulseaudio { padding: 0 7px; }
-#custom-apps, #clock { color: #cba6f7; font-weight: bold; }
-#network { color: #a6e3a1; }
-#pulseaudio { color: #89b4fa; }
-#workspaces button { padding: 0 7px; margin: 4px 2px; border-radius: 6px; color: #bac2de; background: #313244; }
-#workspaces button.active { color: #11111b; background: #cba6f7; }
-#workspaces button.urgent { background: #f38ba8; color: #11111b; }
-CSS
+cat > "$stage/noctalia/90-mango-install.toml" <<CONF
+[shell]
+polkit_agent = true
+clipboard_enabled = $history_bool
+
+[theme]
+mode = "dark"
+
+[bar.default]
+position = "top"
+
+[lockscreen]
+enabled = true
+lock_before_suspend = true
+
+[idle.behavior.lock]
+enabled = true
+action = "lock"
+timeout = 300
+
+[shell.screenshot]
+directory = "~/Pictures/Screenshots"
+save_to_file = true
+copy_to_clipboard = false
+CONF
 cat > "$stage/kitty/kitty.conf" <<'KIT'
 font_family monospace
 font_size 12
@@ -335,40 +339,13 @@ cursor #f5e0dc
 selection_background #585b70
 enable_audio_bell no
 KIT
-cat > "$stage/fuzzel/fuzzel.ini" <<'APP'
-[main]
-font=monospace:size=12
-terminal=kitty -e
-width=40
-lines=10
-[colors]
-background=1e1e2eff
-text=cdd6f4ff
-match=f9e2afff
-selection=313244ff
-selection-text=cba6f7ff
-selection-match=f9e2afff
-border=cba6f7ff
-[border]
-width=2
-radius=12
-APP
-cat > "$stage/swaylock/config" <<'LOCK'
-color=1e1e2e
-ring-color=cba6f7
-inside-color=313244
-key-hl-color=89b4fa
-text-color=cdd6f4
-ring-wrong-color=f38ba8
-show-failed-attempts
-LOCK
 cat > "$stage/xdg-desktop-portal/mango-portals.conf" <<'PORTAL'
 [preferred]
 default=gtk
 org.freedesktop.impl.portal.ScreenCast=wlr
 org.freedesktop.impl.portal.Screenshot=wlr
 PORTAL
-python3 -m json.tool "$stage/waybar/config.jsonc" >/dev/null
+python3 -c 'import sys,tomllib; tomllib.load(open(sys.argv[1],"rb"))' "$stage/noctalia/90-mango-install.toml"
 bash -n "$stage/mango/start.sh"
 mango -c "$stage/mango/config.conf" -p || die "Mango rejected the staged configuration"
 for f in "${files[@]}"; do
@@ -471,4 +448,6 @@ else
 fi
 cat "$cfg/mango/keys.txt"
 echo "Backup directory: $backup"
-echo "Test Super+L and password unlock before relying on automatic locking."
+echo "Test Super+L, password unlock and suspend/resume before relying on automatic locking."
+echo "Existing Noctalia GUI settings may override installer defaults; check Security and Clipboard in Settings."
+echo "Old desktop packages are not uninstalled automatically; log out before starting the new session."
