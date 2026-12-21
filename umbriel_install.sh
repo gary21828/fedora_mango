@@ -34,7 +34,7 @@ done
 (( EUID != 0 )) || die "Run as your desktop user without sudo. The script invokes sudo as needed."
 cfg=$HOME/.config
 state=$HOME/.local/state/umbriel-install
-files=(umbriel/config.toml umbriel/keys.txt noctalia/90-umbriel-install.toml ghostty/config.ghostty umbriel-mimeapps.list)
+files=(umbriel/installer-base.toml umbriel/config.toml umbriel/keys.txt noctalia/90-umbriel-install.toml ghostty/config.ghostty umbriel-mimeapps.list)
 exists() { [[ -e $1 || -L $1 ]]; }
 restore_files() {
  local f
@@ -219,14 +219,48 @@ stage=$backup/new
 mkdir -p "$backup/changed"
 for f in "${files[@]}"; do mkdir -p "$stage/$(dirname -- "$f")"; done
 echo "Staging in $backup"
-# Use the distribution's starting config as an include, preserving upstream
-# workspace, layout and navigation defaults while overriding shortcut conflicts.
+# Copy the packaged starting config and remove its Super+Return binding.
+# Some Umbriel versions reject the newer unbind action, so omit the key
+# at the source instead. Never modify the RPM-owned configuration.
+python3 - /usr/share/umbriel/config.toml "$stage/umbriel/installer-base.toml" <<'PYTHON'
+import pathlib
+import re
+import sys
+import tomllib
+
+source, target = map(pathlib.Path, sys.argv[1:])
+text = source.read_text(encoding="utf-8")
+expected = tomllib.loads(text)
+binds = expected.get("keybinds", {})
+if "Mod+Return" in binds:
+    del binds["Mod+Return"]
+    lines = text.splitlines(keepends=True)
+    for i, line in enumerate(lines):
+        if not re.match(r"""^\s*["']Mod\+Return["']\s*=""", line):
+            continue
+        # Support a normal one-line binding and multiline TOML values.
+        for end in range(i + 1, min(len(lines), i + 32) + 1):
+            candidate = "".join(lines[:i] + lines[end:])
+            try:
+                parsed = tomllib.loads(candidate)
+            except tomllib.TOMLDecodeError:
+                continue
+            if parsed == expected:
+                text = candidate
+                break
+        else:
+            continue
+        break
+    else:
+        sys.exit("Cannot safely remove the packaged Mod+Return binding")
+target.write_text(text, encoding="utf-8")
+PYTHON
 # Older Umbriel releases used spawn: rather than spawn followed by a space.
 spawn_prefix='spawn '
-if grep -Eq 'spawn:.*kitty' /usr/share/umbriel/config.toml; then spawn_prefix='spawn:'; fi
+if grep -Eq '^[[:space:]]*"[^#"]+"[[:space:]]*=.*"spawn:' /usr/share/umbriel/config.toml; then spawn_prefix='spawn:'; fi
 cat > "$stage/umbriel/config.toml" <<CONF
 [include]
-files = ["/usr/share/umbriel/config.toml"]
+files = ["installer-base.toml"]
 
 [general]
 autostart = ["noctalia"]
@@ -241,7 +275,6 @@ corner_radius = 10
 
 [keybinds]
 "Mod+T" = "${spawn_prefix}ghostty"
-"Mod+Return" = "unbind"
 "Mod+D" = "${spawn_prefix}noctalia msg panel-toggle launcher"
 "Mod+E" = "${spawn_prefix}luciole"
 "Mod+B" = "${spawn_prefix}firefox"
