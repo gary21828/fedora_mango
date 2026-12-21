@@ -25,7 +25,7 @@ A single-script installer for a complete, lightweight MangoWM Wayland desktop wi
 | Screenshots | Noctalia region and full-desktop capture |
 | Clipboard | Noctalia; history opt-in with `--clipboard` |
 | Fonts | Google Noto Sans CJK (Chinese, Japanese, Korean), Noto Sans, Noto Color Emoji |
-| Repositories | Fedora and RPM Fusion Free/Nonfree; no COPR added |
+| Repositories | Fedora and RPM Fusion Free/Nonfree |
 | Integration | XWayland, XDG portals, GVFS |
 | Theme | Dark Noctalia shell; Catppuccin Mocha-inspired MangoWM and Kitty colors |
 
@@ -65,7 +65,7 @@ The installer preserves an existing configured login manager. It does not stop a
 
 ## Additional options
 
-The default installation focuses on a complete minimal desktop with Firefox, a file manager, networking, Bluetooth audio, notifications, screen locking and desktop integration. Office, disk utility, calculator and PDF reader packages are not installed by this script. Optional applications and Flatpak are available with `--extras`; clipboard history requires `--clipboard` for fresh configurations. Existing Noctalia GUI settings can override file defaults. The installer installs missing RPM Fusion Free/Nonfree release packages and enables their main and updates repositories. It does not add COPR repositories or install Ghostty. RPM Fusion setup does not install proprietary drivers or replace multimedia codecs automatically.
+The default installation focuses on a complete minimal desktop with Firefox, a file manager, networking, Bluetooth audio, notifications, screen locking and desktop integration. Office, disk utility, calculator and PDF reader packages are not installed by this script. Optional applications and Flatpak are available with `--extras`; clipboard history requires `--clipboard` for fresh configurations. Existing Noctalia GUI settings can override file defaults. The installer installs missing RPM Fusion Free/Nonfree release packages and enables their main and updates repositories. RPM Fusion setup does not install proprietary drivers or replace multimedia codecs automatically.
 
 | Flag | Purpose |
 |---|---|
