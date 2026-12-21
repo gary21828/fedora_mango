@@ -17,7 +17,7 @@ bash mango_install.sh [--dm=sddm|ly|tuigreet|tty] [--tty] [--clipboard] [--extra
   --restore-login  Restore the previous login manager configuration from a TTY
   --help       Show this message
 Requires a local Fedora 45 RPM installation, internet and sudo.
-Installation enables RPM Fusion Free and Nonfree; no COPR is added.
+Installation enables RPM Fusion Free and Nonfree.
 --restore leaves RPMs, repositories, services, user directories and boot settings in place.
 --restore-login reverses login service, greetd configuration and boot target changes.
 HELP
@@ -161,7 +161,7 @@ done
 if (( check )); then
  echo "RPM Fusion Free/Nonfree will be enabled at install time; --check does not alter repository settings."
 else
- echo 'Repository setup: RPM Fusion Free and Nonfree (no COPR).'
+ echo 'Repository setup: RPM Fusion Free and Nonfree.'
  (( yes )) || ask 'Proceed with repository setup?' || exit 1
  sudo dnf install "${dnf_args[@]}" dnf5-plugins "${fusion_urls[@]}"
  sudo dnf config-manager setopt rpmfusion-free.enabled=1 rpmfusion-free-updates.enabled=1 rpmfusion-nonfree.enabled=1 rpmfusion-nonfree-updates.enabled=1
