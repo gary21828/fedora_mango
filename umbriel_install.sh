@@ -6,8 +6,9 @@ die() { echo "Error: $*" >&2; exit 1; }
 ask() { local reply; read -r -p "$1 [y/N] " reply && [[ $reply =~ ^[Yy]([Ee][Ss])?$ ]]; }
 usage() {
 cat <<'HELP'
-bash umbriel_install.sh [--dm=sddm|ly|tuigreet|tty] [--tty] [--clipboard] [--extras] [--check]
-  --dm=NAME    Select login manager without a menu (default: interactive)
+bash umbriel_install.sh [--dm=noctalia|tuigreet|ly|sddm|tty] [--tty] [--clipboard] [--extras] [--check]
+  --dm=NAME    Select login manager (interactive default: Noctalia Greeter)
+              --dm=noctalia also switches an existing greetd+tuigreet setup
   --tty        Alias for --dm=tty; leave boot target unchanged
   --clipboard  Enable Noctalia clipboard history (may include secrets)
   --extras     Include Flatpak and optional media, diagnostics and utility apps
@@ -26,7 +27,7 @@ HELP
 dm=auto history_enabled=0 extras=0 check=0 restore=0 restore_login=0 yes=0
 for arg; do
  case "$arg" in
- --tty) dm=tty;; --dm=sddm|--dm=ly|--dm=tuigreet|--dm=tty) dm=${arg#*=};; --clipboard) history_enabled=1;; --extras) extras=1;;
+ --tty) dm=tty;; --dm=noctalia|--dm=sddm|--dm=ly|--dm=tuigreet|--dm=tty) dm=${arg#*=};; --clipboard) history_enabled=1;; --extras) extras=1;;
  --yes) yes=1;; --restore-login) restore_login=1;; --check) check=1;; --restore) restore=1;; --help|-h) usage; exit;;
  *) die "Unknown option $arg";;
  esac
@@ -52,22 +53,26 @@ restore_files() {
 }
 # System recovery state is root-owned and separate from desktop backups.
 login_state=/var/lib/umbriel-install/login
+login_switch_state=/var/lib/umbriel-install/login-switch
+switch_greeter=0
 restore_login_state() {
- sudo bash -s -- "$login_state" <<'RECOVER'
+ sudo bash -s -- "$login_state" "$login_switch_state" <<'RECOVER'
 set -eu
 p=$1
+# A greeter-only switch is newer than a previous login-manager installation.
+if [[ $p != "$2" && -d $2 ]]; then p=$2; fi
 [[ -d $p && ! -L $p ]] || { echo 'No login recovery record' >&2; exit 1; }
 read -r unit < "$p/unit"
 read -r target < "$p/target"
 case "$unit" in greetd.service|sddm.service|ly@tty2.service|ly.service) ;; *) exit 1;; esac
 [[ $target =~ ^[a-zA-Z0-9_.-]+\.target$ ]] || exit 1
-systemctl disable "$unit"
+if [[ ! -f $p/keep-service ]]; then systemctl disable "$unit"; fi
 if [[ -f $p/greetd.before ]]; then
  cp -a -- "$p/greetd.before" /etc/greetd/config.toml
  restorecon /etc/greetd/config.toml
 fi
 if [[ -f $p/getty-enabled ]]; then systemctl enable getty@tty2.service; fi
-systemctl set-default "$target"
+if [[ ! -f $p/keep-service ]]; then systemctl set-default "$target"; fi
 rm -rf -- "$p"
 echo 'Login settings restored for next boot; running sessions were not stopped.'
 RECOVER
@@ -102,31 +107,50 @@ echo "Detected $PRETTY_NAME"
 command -v sudo >/dev/null || die "Install sudo and authorize this user first"
 # Preserve any existing enabled or running display manager, including Ly instances.
 existing_dm() {
- local unit status listing active
+ local unit status listing active ignore=${1:-}
  listing=$(systemctl list-unit-files --type=service --no-legend --no-pager) || die "Cannot inspect systemd units"
  active=$(systemctl list-units --type=service --state=active,activating --no-legend --no-pager --plain) || die "Cannot inspect active services"
- if exists /etc/systemd/system/display-manager.service; then return 0; fi
+ if exists /etc/systemd/system/display-manager.service; then
+  [[ -n $ignore && $(basename "$(readlink -f /etc/systemd/system/display-manager.service)") == "$ignore" ]] || return 0
+ fi
  while read -r unit status _; do
+  [[ $unit != "$ignore" ]] || continue
   case "$unit" in sddm.service|gdm.service|lightdm.service|greetd.service|lxdm.service|xdm.service|ly.service|ly@*.service)
    if [[ $status == enabled* || $status == linked* ]] || systemctl is-active --quiet "$unit"; then return 0; fi;;
   esac
  done <<< "$listing"
  while read -r unit _; do
+  [[ $unit != "$ignore" ]] || continue
   case "$unit" in sddm.service|gdm.service|lightdm.service|greetd.service|lxdm.service|xdm.service|ly.service|ly@*.service) return 0;; esac
  done <<< "$active"
  return 1
 }
 if existing_dm; then
- echo "Keeping the existing display manager and boot target."
- dm=keep
+ if [[ $dm == noctalia ]] && systemctl is-enabled --quiet greetd.service && ! existing_dm greetd.service; then
+  # Only switch an explicitly selected existing greetd+tuigreet installation.
+  old_command=$(sudo python3 -c 'import tomllib; print(tomllib.load(open("/etc/greetd/config.toml","rb"))["default_session"]["command"])')
+  if [[ $old_command =~ ^(/usr/bin/)?tuigreet([[:space:]]|$) ]]; then
+   switch_greeter=1
+   login_state=$login_switch_state
+   echo 'Will switch existing greetd from Tuigreet to Noctalia Greeter for next boot.'
+  elif [[ $old_command =~ ^/usr/bin/noctalia-greeter-session([[:space:]]|$) ]]; then
+   echo 'Noctalia Greeter is already configured; keeping it.'
+   dm=keep
+  else
+   die 'Existing greetd does not use Tuigreet; refusing to overwrite its settings.'
+  fi
+ else
+  echo "Keeping the existing display manager and boot target. To switch existing greetd+Tuigreet, use --dm=noctalia."
+  dm=keep
+ fi
 elif [[ $dm == auto ]]; then
  if [[ -t 0 && $yes == 0 ]]; then
-  echo 'Select login manager: 1) greetd + tuigreet (default)  2) Ly  3) SDDM  4) manual TTY'
+  echo 'Select login manager: 1) greetd + Noctalia Greeter (default)  2) Ly  3) SDDM  4) manual TTY  5) greetd + Tuigreet'
   while true; do
    read -r -p 'Choice [1]: ' choice || die 'No selection; use --dm=NAME'
-   case "$choice" in ''|1) dm=tuigreet; break;; 2) dm=ly; break;; 3) dm=sddm; break;; 4) dm=tty; break;; *) echo 'Choose 1-4';; esac
+   case "$choice" in ''|1) dm=noctalia; break;; 2) dm=ly; break;; 3) dm=sddm; break;; 4) dm=tty; break;; 5) dm=tuigreet; break;; *) echo 'Choose 1-5';; esac
   done
- else dm=tuigreet; fi
+ else dm=noctalia; fi
 fi
 echo "Login manager choice: $dm"
 core=(umbriel luciole ghostty noctalia firefox google-noto-sans-cjk-fonts
@@ -143,9 +167,10 @@ optional=(gnome-keyring gnome-keyring-pam dbus-tools
 case "$dm" in
  sddm) core+=(sddm); optional+=(sddm-wayland-generic sddm-themes);;
  ly) core+=(ly ly-selinux);;
+ noctalia) core+=(greetd greetd-selinux noctalia-greeter);;
  tuigreet) core+=(greetd tuigreet greetd-selinux);;
 esac
-if [[ $dm =~ ^(sddm|ly|tuigreet)$ ]]; then core+=(policycoreutils); fi
+if [[ $dm =~ ^(sddm|ly|tuigreet|noctalia)$ ]]; then core+=(policycoreutils); fi
 if (( extras )); then optional+=(flatpak fastfetch mousepad mpv imv btop); fi
 sudo -v
 dnf_args=()
@@ -184,7 +209,7 @@ done <<< "$catalog"
 packages=() missing=() skipped=() pending=()
 for p in "${core[@]}"; do
  if [[ -n ${available[${p,,}]:-} ]]; then packages+=("${available[${p,,}]}");
- elif (( check )) && ! rpm -q terra-release >/dev/null 2>&1 && [[ $p =~ ^(umbriel|luciole|ghostty|xdg-desktop-portal-umbriel)$ ]]; then pending+=("$p");
+ elif (( check )) && ! rpm -q terra-release >/dev/null 2>&1 && [[ $p =~ ^(umbriel|luciole|ghostty|xdg-desktop-portal-umbriel|noctalia-greeter)$ ]]; then pending+=("$p");
  else missing+=("$p"); fi
 done
 for p in "${optional[@]}"; do
@@ -194,7 +219,7 @@ echo "Packages: ${packages[*]}"
 echo "Pending Terra package checks: ${pending[*]:-none}"
 echo "Unavailable optional packages (non-fatal): ${skipped[*]:-none}"
 (( ! ${#missing[@]} )) || die "Missing required packages: ${missing[*]}. Check Fedora and updates repositories (target Fedora 45)."
-if [[ $dm =~ ^(sddm|ly|tuigreet)$ ]]; then echo "$dm will be enabled for the next boot after validation."; fi
+if [[ $dm =~ ^(sddm|ly|tuigreet|noctalia)$ ]]; then echo "$dm will be enabled for the next boot after validation."; fi
 echo "NetworkManager and Bluetooth will be enabled. Noctalia is configured to lock after 5 minutes."
 (( ! history_enabled )) || echo "Noctalia clipboard history enabled. Clear unpinned history with noctalia msg clipboard-clear."
 (( ! check )) || exit 0
@@ -409,7 +434,7 @@ mkdir -p "$HOME/Pictures/"{Wallpapers,Screenshots}
 sudo systemctl enable --now NetworkManager.service
 sudo systemctl enable --now bluetooth.service || echo "Check Bluetooth hardware and bluetooth.service" >&2
 # Configure only the selected manager, never stop a running login session.
-if [[ $dm =~ ^(sddm|ly|tuigreet)$ ]]; then
+if [[ $dm =~ ^(sddm|ly|tuigreet|noctalia)$ ]]; then
  systemctl get-default > "$backup/previous-target"
  case "$dm" in
   sddm) unit=sddm.service;;
@@ -417,19 +442,25 @@ if [[ $dm =~ ^(sddm|ly|tuigreet)$ ]]; then
    if systemctl cat ly@tty2.service >/dev/null 2>&1; then unit=ly@tty2.service
    elif systemctl cat ly.service >/dev/null 2>&1; then unit=ly.service
    else die 'No supported Ly service found'; fi;;
-  tuigreet) unit=greetd.service;;
+  tuigreet|noctalia) unit=greetd.service;;
  esac
  systemctl cat "$unit" >/dev/null || die "Missing service $unit"
- if existing_dm; then die 'A display manager was enabled during installation; leaving it untouched'; fi
+ if (( switch_greeter )); then
+  systemctl is-enabled --quiet greetd.service || die 'greetd was disabled during installation'
+  if existing_dm greetd.service; then die 'Another display manager is configured; leaving it untouched'; fi
+ else
+  if existing_dm; then die 'A display manager was enabled during installation; leaving it untouched'; fi
+ fi
  # Save the previous state before any privileged login changes.
- sudo bash -s -- "$login_state" "$unit" <<'SAVE'
+ sudo bash -s -- "$login_state" "$unit" "$switch_greeter" <<'SAVE'
 set -eu
-p=$1; unit=$2
+p=$1; unit=$2; switch_greeter=$3
 install -d -m 0700 /var/lib/umbriel-install
 mkdir -m 0700 "$p" || { echo 'Existing recovery record; use --restore-login first' >&2; exit 1; }
 trap 'rm -rf -- "$p"' ERR
 printf '%s\n' "$unit" > "$p/unit"
 systemctl get-default > "$p/target"
+if [[ $switch_greeter == 1 ]]; then touch "$p/keep-service"; fi
 if [[ $unit == greetd.service ]]; then cp -a /etc/greetd/config.toml "$p/greetd.before"; fi
 if [[ $unit == ly@tty2.service ]]; then
  status=$(systemctl is-enabled getty@tty2.service 2>/dev/null || true)
@@ -450,26 +481,69 @@ SAVE
  trap login_exit EXIT
  trap 'exit 130' INT
  trap 'exit 143' TERM
- if [[ $dm == tuigreet ]]; then
-  command -v tuigreet >/dev/null || die 'Missing tuigreet executable'
+ if [[ $dm == tuigreet || $dm == noctalia ]]; then
+  if [[ $dm == tuigreet ]]; then
+   command -v tuigreet >/dev/null || die 'Missing tuigreet executable'
+   greeter_command='/usr/bin/tuigreet --time --cmd start-umbriel'
+  else
+   [[ -x /usr/bin/noctalia-greeter-session ]] || die 'Missing Noctalia Greeter session wrapper'
+   [[ -x /usr/bin/noctalia-greeter-apply-appearance ]] || die 'Missing Noctalia Greeter state setup helper'
+   greeter_command='/usr/bin/noctalia-greeter-session -- --session umbriel'
+  fi
   greeter=$(sudo python3 -c 'import tomllib; print(tomllib.load(open("/etc/greetd/config.toml","rb"))["default_session"]["user"])')
   [[ $greeter =~ ^[a-zA-Z_][a-zA-Z0-9_-]*$ && $greeter != root ]] && id "$greeter" >/dev/null || die 'Cannot identify packaged greetd greeter account'
   [[ $(id -u "$greeter") != 0 ]] || die 'Greeter must not be root'
-  # No --remember: avoid persistent username cache and permission issues.
-  sudo install -o root -g root -m 644 /dev/stdin /etc/greetd/config.toml <<CONF
-[terminal]
-vt = 1
-[default_session]
-command = "/usr/bin/tuigreet --time --cmd start-umbriel"
-user = "$greeter"
-CONF
+  # Preserve all existing greetd settings, including VT and greeter account.
+  sudo python3 - "$greeter_command" <<'GREETER_CONFIG'
+import json, os, pathlib, re, sys, tempfile, tomllib
+p = pathlib.Path("/etc/greetd/config.toml")
+if p.is_symlink() or not p.is_file():
+    sys.exit("Refusing nonregular greetd configuration")
+old = p.read_text(encoding="utf-8")
+expected = tomllib.loads(old)
+expected["default_session"]["command"] = sys.argv[1]
+lines = old.splitlines(keepends=True)
+section = ""
+for i, line in enumerate(lines):
+    header = re.match(r"^\s*\[([^\]]+)\]", line)
+    if header:
+        section = header.group(1).strip()
+    if section == "default_session" and re.match(r"^\s*command\s*=", line):
+        lines[i] = "command = " + json.dumps(sys.argv[1]) + "\n"
+        break
+else:
+    sys.exit("No editable default_session command")
+new = "".join(lines)
+if tomllib.loads(new) != expected:
+    sys.exit("Refusing unexpected greetd configuration changes")
+st = p.stat()
+fd, name = tempfile.mkstemp(prefix=".umbriel-greetd-", dir=p.parent)
+try:
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(new)
+        os.fchown(f.fileno(), st.st_uid, st.st_gid)
+        os.fchmod(f.fileno(), st.st_mode & 0o777)
+    os.replace(name, p)
+finally:
+    if os.path.exists(name):
+        os.unlink(name)
+GREETER_CONFIG
+  if [[ $dm == noctalia ]]; then
+   # Upstream's state-only setup preserves Fedora's PAM configuration.
+   sudo env GREETER_USER="$greeter" /usr/bin/noctalia-greeter-apply-appearance --setup-system
+   [[ $(sudo stat -c %U /var/lib/noctalia-greeter) == "$greeter" ]] || die 'Noctalia Greeter state owner mismatch'
+   [[ $(sudo stat -c %a /var/lib/noctalia-greeter) == 750 ]] || die 'Noctalia Greeter state directory must have mode 0750'
+   sudo restorecon -RF /var/lib/noctalia-greeter
+  fi
   sudo restorecon -v /etc/greetd/config.toml
  fi
  if [[ $unit == ly@tty2.service ]] && sudo test -f "$login_state/getty-enabled"; then
   sudo systemctl disable getty@tty2.service
  fi
- sudo systemctl enable "$unit"
- sudo systemctl set-default graphical.target
+ if (( ! switch_greeter )); then
+  sudo systemctl enable "$unit"
+  sudo systemctl set-default graphical.target
+ fi
  login_pending=0
  trap - EXIT INT TERM
  echo "Reboot when ready. Selected login manager: $dm ($unit)."
