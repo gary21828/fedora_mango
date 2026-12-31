@@ -98,7 +98,7 @@ class InstallerTests(unittest.TestCase):
     def run_installer(self, *args, **env):
         result = subprocess.run(["bash", str(self.script), "--dm=tty", "--yes", *args],
                                 env=dict(self.env, **env), capture_output=True, text=True)
-        calls = self.calls.read_text()
+        calls = self.calls.read_text() if self.calls.exists() else ""
         return result, calls
 
     def test_fresh(self):
@@ -139,6 +139,24 @@ class InstallerTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("Missing required packages: slurp", result.stdout)
         self.assertNotIn("sudo dnf install", calls)
+
+    def test_shared_umbriel_clipboard_conflict_stops_before_packages(self):
+        sibling = self.home / ".config/noctalia/90-umbriel-install.toml"
+        sibling.parent.mkdir(parents=True)
+        sibling.write_text("[shell]\nclipboard_enabled = true\n")
+        result, calls = self.run_installer()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("shell.clipboard_enabled", result.stdout)
+        self.assertNotIn("sudo dnf", calls)
+        self.assertEqual(sibling.read_text(), "[shell]\nclipboard_enabled = true\n")
+
+    def test_shared_umbriel_clipboard_matches(self):
+        sibling = self.home / ".config/noctalia/90-umbriel-install.toml"
+        sibling.parent.mkdir(parents=True)
+        sibling.write_text("[shell]\nclipboard_enabled = true\n")
+        result, calls = self.run_installer("--clipboard")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(sibling.read_text(), "[shell]\nclipboard_enabled = true\n")
 
     def test_rejected_schema_preserves_settings(self):
         existing = self.home / ".config/mango/config.conf"

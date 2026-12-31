@@ -37,6 +37,62 @@ files=(mango/config.conf mango/start.sh mango/keys.txt noctalia/90-mango-install
 # Recover older backups without deploying obsolete configuration files.
 legacy_files=(waybar/config.jsonc waybar/style.css fuzzel/fuzzel.ini swaylock/config)
 exists() { [[ -e $1 || -L $1 ]]; }
+noctalia_defaults() {
+ local history_bool=false
+ (( ! history_enabled )) || history_bool=true
+cat <<CONF
+[shell]
+polkit_agent = true
+clipboard_enabled = $history_bool
+
+[theme]
+mode = "dark"
+
+[bar.default]
+position = "top"
+
+[lockscreen]
+enabled = true
+lock_before_suspend = true
+
+[idle.behavior.lock]
+enabled = true
+action = "lock"
+timeout = 300
+
+[shell.screenshot]
+directory = "~/Pictures/Screenshots"
+save_to_file = true
+copy_to_clipboard = false
+CONF
+}
+check_shared_noctalia() {
+ local sibling="$cfg/noctalia/90-umbriel-install.toml"
+ exists "$sibling" || return 0
+ [[ -f $sibling && ! -L $sibling ]] || die "Refusing nonregular Noctalia fragment: $sibling"
+ command -v python3 >/dev/null || die "Python 3 is required to check the shared Noctalia profile; install python3 and retry"
+ noctalia_defaults | python3 -c '
+import sys, tomllib
+expected = tomllib.loads(sys.stdin.read())
+with open(sys.argv[1], "rb") as stream:
+    sibling = tomllib.load(stream)
+def conflicts(wanted, actual, prefix=""):
+    for key, value in wanted.items():
+        if key not in actual:
+            continue
+        path = prefix + key
+        current = actual[key]
+        if isinstance(value, dict) and isinstance(current, dict):
+            yield from conflicts(value, current, path + ".")
+        elif type(current) is not type(value) or current != value:
+            yield path
+diff = list(conflicts(expected, sibling))
+if diff:
+    sys.exit("Conflicting shared Noctalia defaults: " + ", ".join(diff) +
+             ". Match --clipboard choices and reconcile " + sys.argv[1] +
+             " before retrying; existing configuration has not been rewritten.")
+' "$sibling" || die 'Shared Noctalia defaults conflict or could not be checked'
+}
 restore_files() {
  local f
  for f in "${files[@]}" "${legacy_files[@]}"; do
@@ -50,6 +106,9 @@ restore_files() {
    rm "$backup/changed/$f"
  done
  echo "Previous configuration restored. Displaced files are in $backup/after"
+ if exists "$cfg/noctalia/90-umbriel-install.toml"; then
+  echo "Review the shared Noctalia settings after restoring; the other installer has its own defaults."
+ fi
 }
 # System recovery state is root-owned and separate from desktop backups.
 login_state=/var/lib/mango-install/login
@@ -102,6 +161,7 @@ exec > >(tee -a "$log") 2>&1
 echo "Log: $log"
 echo "Detected $PRETTY_NAME"
 command -v sudo >/dev/null || die "Install sudo and authorize this user first"
+check_shared_noctalia
 # Preserve any existing enabled or running display manager, including Ly instances.
 existing_dm() {
  local unit status listing active
@@ -328,35 +388,8 @@ noctalia &
 START
 if (( history_enabled )); then
  echo 'Super + V                     Noctalia clipboard history' >> "$stage/mango/keys.txt"
- history_bool=true
-else
- history_bool=false
 fi
-cat > "$stage/noctalia/90-mango-install.toml" <<CONF
-[shell]
-polkit_agent = true
-clipboard_enabled = $history_bool
-
-[theme]
-mode = "dark"
-
-[bar.default]
-position = "top"
-
-[lockscreen]
-enabled = true
-lock_before_suspend = true
-
-[idle.behavior.lock]
-enabled = true
-action = "lock"
-timeout = 300
-
-[shell.screenshot]
-directory = "~/Pictures/Screenshots"
-save_to_file = true
-copy_to_clipboard = false
-CONF
+noctalia_defaults > "$stage/noctalia/90-mango-install.toml"
 cat > "$stage/kitty/kitty.conf" <<'KIT'
 font_family monospace
 font_size 12
@@ -380,6 +413,7 @@ noctalia config validate "$stage/noctalia/90-mango-install.toml" ||
  die "Noctalia rejected the staged configuration; desktop files are unchanged."
 bash -n "$stage/mango/start.sh"
 mango -c "$stage/mango/config.conf" -p || die "Mango rejected the staged configuration"
+check_shared_noctalia
 for f in "${files[@]}"; do
  mkdir -p "$cfg/${f%/*}" "$backup/before/${f%/*}" "$backup/changed/${f%/*}"
  if exists "$cfg/$f"; then
