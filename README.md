@@ -20,13 +20,14 @@ A single-script installer for a complete, lightweight MangoWM Wayland desktop wi
 | Terminal | Kitty |
 | File manager | Thunar |
 | Audio | PipeWire, WirePlumber, Noctalia audio controls |
-| Network and Bluetooth | NetworkManager, BlueZ, Noctalia controls |
+| Network and Bluetooth | NetworkManager (existing systemd-networkd preserved), BlueZ, Noctalia controls |
 | Security | SELinux, Noctalia Polkit agent and lock screen |
 | Screenshots | Noctalia region and full-desktop capture |
 | Clipboard | Noctalia; history opt-in with `--clipboard` |
 | Fonts | Google Noto Sans CJK (Chinese, Japanese, Korean), Noto Sans, Noto Color Emoji |
 | Repositories | Fedora and RPM Fusion Free/Nonfree |
-| Integration | XWayland, XDG portals, GVFS |
+| Integration | XWayland, XDG portals, slurp output picker, GNOME Keyring, GVFS |
+| Power profiles | TuneD + tuned-ppd unless power-profiles-daemon or TLP is already present |
 | Theme | Dark Noctalia shell; Catppuccin Mocha-inspired MangoWM and Kitty colors |
 
 ## Quick start
@@ -118,9 +119,11 @@ Super is typically the Windows key.
 
 User settings are generated under `~/.config/` for MangoWM, Noctalia (v5 TOML), Kitty and XDG desktop portals. Existing managed files are backed up. Noctalia's GUI-managed settings in `~/.local/state/noctalia/settings.toml` take precedence; check Security and Clipboard if migrating an existing Noctalia profile.
 
-Use Super + W to choose a wallpaper. Both screenshot shortcuts save to `~/Pictures/Screenshots/`. Noctalia replaces the previous shell utilities and their startup commands. Existing RPMs are deliberately not uninstalled, so other sessions and recovery configurations remain usable. Log out and back in after upgrading.
+Use Super + W to choose a wallpaper. Both screenshot shortcuts save to `~/Pictures/Screenshots/`. Noctalia replaces the previous shell utilities and their startup commands. The installer checks the staged configuration with Noctalia’s own validator and Mango’s parser before publishing desktop files. Existing power management settings are not rewritten. TuneD services are enabled for the next boot if appropriate. When systemd-networkd is active or enabled, the installer does not explicitly enable or start NetworkManager; package installation may still apply Fedora’s service presets. Existing RPMs are deliberately not uninstalled, so other sessions and recovery configurations remain usable. Log out and back in after upgrading.
 
 ## Recovery and troubleshooting
+
+Run `python3 tests/test_installer.py` as a regular user to exercise package selection, service guards, portal routing and validation failures with mocked DNF/systemd/desktop commands. It does not install packages or start real services.
 
 Installation logs and user backups are in `~/.local/state/mango-install/`. The separate root-owned login recovery record is in `/var/lib/mango-install/login/`.
 

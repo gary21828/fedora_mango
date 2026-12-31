@@ -25,7 +25,7 @@ HELP
 dm=auto history_enabled=0 extras=0 check=0 restore=0 restore_login=0 yes=0
 for arg; do
  case "$arg" in
- --tty) dm=tty;; --dm=sddm|--dm=ly|--dm=tuigreet|--dm=tty) dm=${arg#*=};; --clipboard) history_enabled=1;; --extras) extras=1;;
+ --tty) dm="tty";; --dm=sddm|--dm=ly|--dm=tuigreet|--dm=tty) dm=${arg#*=};; --clipboard) history_enabled=1;; --extras) extras=1;;
  --yes) yes=1;; --restore-login) restore_login=1;; --check) check=1;; --restore) restore=1;; --help|-h) usage; exit;;
  *) die "Unknown option $arg";;
  esac
@@ -93,6 +93,7 @@ if (( restore )); then
  exit
 fi
 [[ ${XDG_CONFIG_HOME:-$cfg} == "$cfg" ]] || die "This installer uses ~/.config"
+# shellcheck disable=SC1091
 source /etc/os-release
 [[ $ID == fedora && ${VERSION_ID:-} == 45 && ! -e /run/ostree-booted && -d /run/systemd/system ]] || die "Use a booted, non-Atomic Fedora 45 system"
 mkdir -p "$state"
@@ -125,22 +126,39 @@ elif [[ $dm == auto ]]; then
   echo 'Select login manager: 1) greetd + tuigreet (default)  2) Ly  3) SDDM  4) manual TTY'
   while true; do
    read -r -p 'Choice [1]: ' choice || die 'No selection; use --dm=NAME'
-   case "$choice" in ''|1) dm=tuigreet; break;; 2) dm=ly; break;; 3) dm=sddm; break;; 4) dm=tty; break;; *) echo 'Choose 1-4';; esac
+   case "$choice" in ''|1) dm=tuigreet; break;; 2) dm=ly; break;; 3) dm=sddm; break;; 4) dm="tty"; break;; *) echo 'Choose 1-4';; esac
   done
  else dm=tuigreet; fi
 fi
 echo "Login manager choice: $dm"
+# Respect pre-existing network and power-management choices.
+networkd_in_use() {
+ systemctl is-active --quiet systemd-networkd.service ||
+   systemctl is-enabled --quiet systemd-networkd.service
+}
+other_power_manager() {
+ rpm -q power-profiles-daemon >/dev/null 2>&1 ||
+   rpm -q tlp >/dev/null 2>&1 ||
+   rpm -q tlp-pd >/dev/null 2>&1 ||
+   systemctl is-active --quiet power-profiles-daemon.service ||
+   systemctl is-active --quiet tlp.service ||
+   systemctl is-active --quiet tlp-pd.service
+}
+setup_tuned=0
+if ! other_power_manager; then setup_tuned=1; fi
 core=(mango noctalia kitty thunar firefox google-noto-sans-cjk-fonts
- xdg-desktop-portal xdg-desktop-portal-wlr xdg-desktop-portal-gtk
+ xdg-desktop-portal xdg-desktop-portal-wlr xdg-desktop-portal-gtk slurp
+ gnome-keyring gnome-keyring-pam
  pipewire pipewire-libs pipewire-pulseaudio pipewire-alsa wireplumber
  NetworkManager NetworkManager-wifi bluez polkit gvfs udisks2 xdg-user-dirs xdg-utils
  xorg-x11-server-Xwayland mesa-dri-drivers python3)
-optional=(mango-contrib gnome-keyring gnome-keyring-pam dbus-tools
+optional=(mango-contrib dbus-tools
  mesa-vulkan-drivers alsa-utils pipewire-utils upower
  thunar-volman tumbler gvfs-mtp gvfs-gphoto2 gvfs-smb file-roller
  wlr-randr papirus-icon-theme adw-gtk3-theme
  google-noto-sans-fonts google-noto-color-emoji-fonts jetbrains-mono-fonts
  dejavu-sans-mono-fonts nano git unzip zip bash-completion libnotify)
+if (( setup_tuned )); then core+=(tuned tuned-ppd); fi
 case "$dm" in
  sddm) core+=(sddm); optional+=(sddm-wayland-generic sddm-themes);;
  ly) core+=(ly ly-selinux);;
@@ -186,7 +204,17 @@ echo "Packages: ${packages[*]}"
 echo "Unavailable optional packages (non-fatal): ${skipped[*]:-none}"
 (( ! ${#missing[@]} )) || die "Missing required packages: ${missing[*]}. Check Fedora and updates repositories (target Fedora 45)."
 if [[ $dm =~ ^(sddm|ly|tuigreet)$ ]]; then echo "$dm will be enabled for the next boot after validation."; fi
-echo "NetworkManager and Bluetooth will be enabled. Noctalia is configured to lock after 5 minutes."
+if networkd_in_use; then
+ echo "Keeping systemd-networkd; NetworkManager will not be explicitly enabled or started."
+else
+ echo "NetworkManager will be enabled and started unless systemd-networkd is configured during installation."
+fi
+if (( setup_tuned )); then
+ echo "TuneD and tuned-ppd will be installed for power-profile support."
+else
+ echo "Keeping the existing power manager."
+fi
+echo "Bluetooth will be enabled. Noctalia is configured to lock after 5 minutes."
 (( ! history_enabled )) || echo "Noctalia clipboard history enabled. Clear unpinned history with noctalia msg clipboard-clear."
 (( ! check )) || exit 0
 for f in "${files[@]}"; do
@@ -197,7 +225,7 @@ for f in "${files[@]}"; do
 done
 (( yes )) || ask "Install packages and deploy the listed desktop settings?" || exit 1
 sudo dnf install "${dnf_args[@]}" "${packages[@]}"
-for cmd in mango noctalia kitty wpctl thunar; do
+for cmd in mango noctalia kitty wpctl thunar slurp; do
  command -v "$cmd" >/dev/null || die "Missing executable $cmd"
 done
 [[ -f /usr/share/wayland-sessions/mango.desktop ]] || die "Missing packaged Mango session"
@@ -344,8 +372,12 @@ cat > "$stage/xdg-desktop-portal/mango-portals.conf" <<'PORTAL'
 default=gtk
 org.freedesktop.impl.portal.ScreenCast=wlr
 org.freedesktop.impl.portal.Screenshot=wlr
+org.freedesktop.impl.portal.Secret=gnome-keyring
 PORTAL
-python3 -c 'import sys,tomllib; tomllib.load(open(sys.argv[1],"rb"))' "$stage/noctalia/90-mango-install.toml"
+# Validate syntax and Noctalia's own configuration schema before deployment.
+# Its validator reports advisory warnings on stdout/stderr even on success.
+noctalia config validate "$stage/noctalia/90-mango-install.toml" ||
+ die "Noctalia rejected the staged configuration; desktop files are unchanged."
 bash -n "$stage/mango/start.sh"
 mango -c "$stage/mango/config.conf" -p || die "Mango rejected the staged configuration"
 for f in "${files[@]}"; do
@@ -373,7 +405,19 @@ if (( extras )) && command -v flatpak >/dev/null; then
  flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo || echo "Flathub setup failed" >&2
 fi
 mkdir -p "$HOME/Pictures/"{Wallpapers,Screenshots}
-sudo systemctl enable --now NetworkManager.service
+# Recheck after the package transaction, in case the system configuration changed.
+if networkd_in_use; then
+ echo "Keeping systemd-networkd. Noctalia network controls may require manual migration."
+else
+ sudo systemctl enable --now NetworkManager.service
+fi
+if (( setup_tuned )); then
+ if other_power_manager; then
+  echo "Keeping the existing power manager; not enabling TuneD."
+ else
+  sudo systemctl enable tuned.service tuned-ppd.service || echo "Check TuneD services after reboot" >&2
+ fi
+fi
 sudo systemctl enable --now bluetooth.service || echo "Check Bluetooth hardware and bluetooth.service" >&2
 # Configure only the selected manager, never stop a running login session.
 if [[ $dm =~ ^(sddm|ly|tuigreet)$ ]]; then
@@ -420,7 +464,9 @@ SAVE
  if [[ $dm == tuigreet ]]; then
   command -v tuigreet >/dev/null || die 'Missing tuigreet executable'
   greeter=$(sudo python3 -c 'import tomllib; print(tomllib.load(open("/etc/greetd/config.toml","rb"))["default_session"]["user"])')
-  [[ $greeter =~ ^[a-zA-Z_][a-zA-Z0-9_-]*$ && $greeter != root ]] && id "$greeter" >/dev/null || die 'Cannot identify packaged greetd greeter account'
+  if [[ ! $greeter =~ ^[a-zA-Z_][a-zA-Z0-9_-]*$ || $greeter == root ]] || ! id "$greeter" >/dev/null; then
+   die 'Cannot identify packaged greetd greeter account'
+  fi
   [[ $(id -u "$greeter") != 0 ]] || die 'Greeter must not be root'
   # No --remember: avoid persistent username cache and permission issues.
   sudo install -o root -g root -m 644 /dev/stdin /etc/greetd/config.toml <<CONF
